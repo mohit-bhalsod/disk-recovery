@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -67,14 +68,14 @@ func TestLSFragmentedMFT(t *testing.T) {
 	le.PutUint32(data, 0x80)
 	le.PutUint32(data[4:], uint32(len(data)))
 	data[8] = 1
-	le.PutUint64(data[24:], 23)
+	le.PutUint64(data[24:], 33)
 	le.PutUint16(data[32:], 64)
 	for _, at := range []int{40, 48, 56} {
-		le.PutUint64(data[at:], 12288)
+		le.PutUint64(data[at:], 17408)
 	}
-	copy(data[64:], []byte{0x11, 4, 4, 0x11, 20, 26, 0})
+	copy(data[64:], []byte{0x11, 4, 4, 0x11, 30, 26, 0})
 	copy(image[80*512:], record(0, 1, fileName(5, "$MFT"), data))
-	for id := 1; id < 12; id++ {
+	for id := 1; id < 17; id++ {
 		record(id, 0)
 	}
 	record(5, 3, fileName(5, "."))
@@ -95,6 +96,7 @@ func TestLSFragmentedMFT(t *testing.T) {
 	extension := record(8, 1, resident(0x80, []byte{1, 2, 3}))
 	le.PutUint64(extension[32:], recordSequence|11)
 	record(11, 1, resident(0x20, list), fileName(6, "a.jpg"))
+	record(16, 1, fileName(6, "recover.txt"), resident(0x80, []byte("recovered fixture")))
 	bootstrapList := make([]byte, 64)
 	for i := range 2 {
 		entry := bootstrapList[i*32:]
@@ -106,7 +108,7 @@ func TestLSFragmentedMFT(t *testing.T) {
 	continuation := bytes.Clone(data)
 	clear(continuation[40:])
 	le.PutUint64(continuation[16:], 4)
-	copy(continuation[64:], []byte{0x11, 20, 30, 0})
+	copy(continuation[64:], []byte{0x11, 30, 30, 0})
 	le.PutUint64(data[24:], 3)
 	clear(data[64:])
 	copy(data[64:], []byte{0x11, 4, 4, 0})
@@ -145,6 +147,38 @@ func TestLSFragmentedMFT(t *testing.T) {
 				t.Fatalf("unexpected skipped records: %s", stdout.String())
 			}
 			if scenario.name == "primary" {
+				if runtime.GOOS == "windows" {
+					recovered := filepath.Join(filepath.Dir(path), "recovered.txt")
+					var result, diagnostic bytes.Buffer
+					args := []string{"recover", "--image", path, "--record", "16", "--sequence", "1", "--output", recovered}
+					if code := Run(t.Context(), args, &result, &diagnostic); code != exitSuccess ||
+						!strings.Contains(result.String(), `"written_bytes":17`) {
+						t.Fatalf("recover: exit %d, stdout %s, stderr %s", code, &result, &diagnostic)
+					}
+					if b, err := os.ReadFile(recovered); err != nil || string(b) != "recovered fixture" {
+						t.Fatalf("recovered bytes %q, error %v", b, err)
+					}
+					result.Reset()
+					args[6] = "2"
+					if code := Run(t.Context(), args, &result, &diagnostic); code != exitFailure || result.Len() != 0 ||
+						!strings.Contains(diagnostic.String(), "stale") {
+						t.Fatalf("stale recovery accepted: exit %d, stdout %s, stderr %s", code, &result, &diagnostic)
+					}
+					report := filepath.Join(filepath.Dir(path), "listing.csv")
+					for i, output := range []string{report, report, path} {
+						var out, diag bytes.Buffer
+						status := Run(t.Context(), []string{"export", "--image", path, "--output", output}, &out, &diag)
+						if i == 0 && status != exitSuccess || i > 0 && status != exitFailure || out.Len() != 0 {
+							t.Fatalf("export to %q: exit %d, stdout %s, stderr %s", output, status, &out, &diag)
+						}
+					}
+					if data, err := os.ReadFile(report); err != nil || !bytes.Contains(data, []byte("/Photos/a.jpg")) {
+						t.Fatalf("file export: %q, %v", data, err)
+					}
+					if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, image) {
+						t.Fatal("file export changed source image")
+					}
+				}
 				for _, tc := range []struct {
 					args []string
 					want string

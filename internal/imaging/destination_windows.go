@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strings"
@@ -50,18 +51,94 @@ func openDestination(
 	if err := validateDestination(identity, disks, available, src.Size(), describe); err != nil {
 		return nil, nil, err
 	}
-	// Each open is relative to an already verified handle. Directory handles
-	// deny delete sharing and stay open until both exclusive creations finish.
+	parent, closeParents, err := openOutputParent(root, parts[:len(parts)-1])
+	if err != nil {
+		return nil, nil, err
+	}
+	defer closeParents()
+	return createOutputs(parent, parts[len(parts)-1], path)
+}
+
+// Directory handles deny delete sharing and stay open until the output is
+// created relative to its verified parent.
+func openOutputParent(root windows.Handle, parts []string) (windows.Handle, func(), error) {
 	parent := root
-	for _, part := range parts[:len(parts)-1] {
+	var children []windows.Handle
+	closeChildren := func() {
+		for i := len(children) - 1; i >= 0; i-- {
+			_ = windows.CloseHandle(children[i])
+		}
+	}
+	for _, part := range parts {
 		child, err := openChildDirectory(parent, part)
 		if err != nil {
-			return nil, nil, err
+			closeChildren()
+			return windows.InvalidHandle, nil, err
 		}
-		defer windows.CloseHandle(child)
+		children = append(children, child)
 		parent = child
 	}
-	return createOutputs(parent, parts[len(parts)-1], path)
+	return parent, closeChildren, nil
+}
+
+// WriteReport creates a new report without following destination reparse points.
+// For a physical source, every destination disk must be verified as separate.
+func WriteReport(source storage.Reader, path string, write func(io.Writer) error) error {
+	rootPath, parts, err := splitOutputPath(path)
+	if err != nil {
+		return err
+	}
+	root, err := openDirectory(rootPath)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(root)
+	guid, err := volumeRoot(root)
+	if err != nil {
+		return err
+	}
+	if disk, ok := source.(storage.PhysicalReader); ok {
+		identity, err := disk.Identity()
+		if err != nil {
+			return fmt.Errorf("resolve source disk: %w", err)
+		}
+		disks, _, err := volumeCapacity(guid)
+		if err != nil {
+			return err
+		}
+		if err := validateDiskSeparation(identity, disks, storage.DescribeDisk); err != nil {
+			return err
+		}
+	}
+	parent, closeParents, err := openOutputParent(root, parts[:len(parts)-1])
+	if err != nil {
+		return err
+	}
+	defer closeParents()
+	return writeReportAt(parent, parts[len(parts)-1], path, write)
+}
+
+func writeReportAt(parent windows.Handle, name, path string, write func(io.Writer) error) error {
+	h, err := openRelative(parent, name, windows.FILE_GENERIC_WRITE|windows.DELETE, 0, windows.FILE_CREATE,
+		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SEQUENTIAL_ONLY)
+	if err != nil {
+		return fmt.Errorf("create new report %q: %w", path, err)
+	}
+	file := os.NewFile(uintptr(h), path)
+	err = write(file)
+	if err == nil {
+		err = file.Sync()
+	}
+	if err != nil {
+		remove := byte(1)
+		if cleanup := windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &remove, 1); cleanup != nil {
+			err = errors.Join(err, fmt.Errorf("remove incomplete report: %w", cleanup))
+		}
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("write report %q: %w", path, err)
+	}
+	return nil
 }
 
 func probeVolume(root windows.Handle, imageSize int64) ([]uint32, uint64, error) {

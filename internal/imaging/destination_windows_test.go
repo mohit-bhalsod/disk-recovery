@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,43 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func TestWriteReportAtExclusiveAndRollback(t *testing.T) {
+	dir := t.TempDir()
+	parent, err := openDirectory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(parent)
+	const name = "listing.csv"
+	path := filepath.Join(dir, name)
+	fail := errors.New("injected report failure")
+	if err := writeReportAt(parent, name, path, func(w io.Writer) error {
+		_, _ = io.WriteString(w, "incomplete")
+		return fail
+	}); !errors.Is(err, fail) {
+		t.Fatalf("failed write = %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("incomplete report left behind: %v", err)
+	}
+	write := func(w io.Writer) error {
+		_, err := io.WriteString(w, "complete")
+		return err
+	}
+	if err := writeReportAt(parent, name, path, write); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeReportAt(parent, name, path, func(io.Writer) error {
+		t.Error("opened existing report for writing")
+		return nil
+	}); err == nil {
+		t.Fatal("existing report was accepted")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "complete" {
+		t.Fatalf("report contents %q, error %v", data, err)
+	}
+}
 
 func TestWindowsExtentResponses(t *testing.T) {
 	le := binary.LittleEndian

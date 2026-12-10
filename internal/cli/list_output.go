@@ -13,7 +13,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"disk-recovery/internal/imaging"
 	"disk-recovery/internal/listing"
+	"disk-recovery/internal/storage"
 
 	"github.com/spf13/cobra"
 )
@@ -90,20 +92,32 @@ func newSearch() *cobra.Command {
 }
 
 func newExport() *cobra.Command {
-	var format string
-	cmd := newListingCommand("export", "Export the NTFS listing to standard output", func(out io.Writer, report listingReport) error {
+	var format, output string
+	cmd := newSourceListingCommand("export", "Export the NTFS listing as CSV or JSON", func(out io.Writer, src storage.Reader, report listingReport) error {
+		write := writeListingJSON
 		if format == "csv" {
-			return writeListingCSV(out, report)
+			write = writeListingCSV
 		}
-		return writeListingJSON(out, report)
+		if output != "" {
+			err := imaging.WriteReport(src, output, func(file io.Writer) error { return write(file, report) })
+			if errors.Is(err, imaging.ErrDestinationPath) {
+				return usageError{err}
+			}
+			return err
+		}
+		return write(out, report)
 	})
 	cmd.Flags().StringVar(&format, "format", "csv", "output format (csv or json)")
+	cmd.Flags().StringVar(&output, "output", "", "new file at an absolute Windows drive-letter path")
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
 		if err := noArgs(cmd, args); err != nil {
 			return err
 		}
 		if format != "csv" && format != "json" {
 			return usageError{errors.New("--format must be csv or json")}
+		}
+		if cmd.Flags().Changed("output") && output == "" {
+			return usageError{errors.New("--output requires a path")}
 		}
 		return nil
 	}

@@ -80,9 +80,18 @@ The command emits JSON with the volume offset, sector and cluster sizes, MFT rec
 .\recovery.exe tree --image .\fixture.img --partition 1
 .\recovery.exe search --image .\fixture.img --partition 1 --name "*.jpg"
 .\recovery.exe export --image .\fixture.img --partition 1 --format csv
+.\recovery.exe export --image .\fixture.img --partition 1 --format csv --output E:\files.csv
 ```
 
-`tree` renders paths as indented text. `search` applies a case-sensitive Go glob to the original filename and emits the matching rows with the volume scan summary. `export` supports CSV and JSON on standard output. JSON includes the scan summary. CSV contains one row per name, with apostrophes prefixed to text that a spreadsheet could interpret as a formula. Partial scan diagnostics go to stderr.
+`tree` renders paths as indented text. `search` applies a case-sensitive Go glob to the original filename and emits the matching rows with the volume scan summary. `export` supports CSV and JSON on standard output or, on Windows, a new file at an absolute local drive-letter path with `--output`. Direct export rejects existing files and destination reparse points. For a physical source, it also verifies that the destination volume is on separate storage. JSON includes the scan summary. CSV contains one row per name, with apostrophes prefixed to text that a spreadsheet could interpret as a formula. Partial scan diagnostics go to stderr.
+
+## Recover one file
+
+```powershell
+.\recovery.exe recover --image .\fixture.img --partition 1 --record 42 --sequence 3 --output E:\recovered-file.bin
+```
+
+Use the record ID and sequence shown by `ls` or `mft`. The Windows command creates a new file at the exact path supplied. It supports resident and ordinary nonresident data, including fragmented and sparse streams. It rejects stale references, reserved records, directories, compressed or encrypted files, reparse points, and alternate data streams. A read error stops recovery and the tool attempts to remove the incomplete output. Successful recovery emits a JSON result with the original names, byte counts, and SHA-256 of the copied bytes. Temporary-file finalization, a persistent recovery manifest, and directory recovery are still pending.
 
 ## Image a Windows disk
 

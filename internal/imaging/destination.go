@@ -22,11 +22,22 @@ type File interface {
 	io.Closer
 }
 
-var ErrDestinationPath = errors.New("invalid imaging destination path")
+var ErrDestinationPath = errors.New("invalid destination path")
 
 // splitDestination accepts absolute drive-letter paths, with no components
 // whose Windows interpretation can differ from the literal name.
 func splitDestination(path string) (string, []string, error) {
+	root, parts, err := splitOutputPath(path)
+	if err != nil {
+		return "", nil, err
+	}
+	if !validComponent(parts[len(parts)-1] + mapSuffix) {
+		return "", nil, fmt.Errorf("%w: sidecar file name is too long", ErrDestinationPath)
+	}
+	return root, parts, nil
+}
+
+func splitOutputPath(path string) (string, []string, error) {
 	path = strings.ReplaceAll(path, "/", "\\")
 	if !utf8.ValidString(path) || len(path) < 4 || len(path) > 32000 ||
 		!(path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z') || path[1:3] != `:\` {
@@ -40,9 +51,6 @@ func splitDestination(path string) (string, []string, error) {
 		if !validComponent(name) {
 			return "", nil, fmt.Errorf("%w: unsafe component %q", ErrDestinationPath, name)
 		}
-	}
-	if !validComponent(parts[len(parts)-1] + mapSuffix) {
-		return "", nil, fmt.Errorf("%w: sidecar file name is too long", ErrDestinationPath)
 	}
 	return path[:3], parts, nil
 }
@@ -84,6 +92,17 @@ func directDisk(info storage.DiskInfo) bool {
 }
 
 func validateDestination(source storage.DiskInfo, disks []uint32, available uint64, size int64, describe func(uint32) (storage.DiskInfo, error)) error {
+	if err := validateDiskSeparation(source, disks, describe); err != nil {
+		return err
+	}
+	if size <= 0 || available < uint64(size)+mapHeadroom {
+		return fmt.Errorf("destination has %d bytes available; imaging requires %d bytes plus %d bytes of map headroom",
+			available, size, mapHeadroom)
+	}
+	return nil
+}
+
+func validateDiskSeparation(source storage.DiskInfo, disks []uint32, describe func(uint32) (storage.DiskInfo, error)) error {
 	if !directDisk(source) {
 		return errors.New("source disk transport cannot be verified as a direct disk")
 	}
@@ -101,10 +120,6 @@ func validateDestination(source storage.DiskInfo, disks []uint32, available uint
 		if info.Number != disk || !directDisk(info) {
 			return fmt.Errorf("destination disk %d has unverified backing storage", disk)
 		}
-	}
-	if size <= 0 || available < uint64(size)+mapHeadroom {
-		return fmt.Errorf("destination has %d bytes available; imaging requires %d bytes plus %d bytes of map headroom",
-			available, size, mapHeadroom)
 	}
 	return nil
 }

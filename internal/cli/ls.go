@@ -33,8 +33,14 @@ func writeListingJSON(out io.Writer, report listingReport) error {
 }
 
 func newListingCommand(name, description string, render func(io.Writer, listingReport) error) *cobra.Command {
-	return newVolumeCommand(name, description,
-		func(cmd *cobra.Command, _ partition.Partition, volume *storage.View, g ntfs.Geometry) error {
+	return newSourceListingCommand(name, description, func(out io.Writer, _ storage.Reader, report listingReport) error {
+		return render(out, report)
+	})
+}
+
+func newSourceListingCommand(name, description string, render func(io.Writer, storage.Reader, listingReport) error) *cobra.Command {
+	return newSourceVolumeCommand(name, description,
+		func(cmd *cobra.Command, src storage.Reader, _ partition.Partition, volume *storage.View, g ntfs.Geometry) error {
 			mft, err := ntfs.OpenMFT(volume, g)
 			if err != nil {
 				return err
@@ -81,7 +87,7 @@ func newListingCommand(name, description string, render func(io.Writer, listingR
 			}
 			partial := skipped != 0 || scanned != mft.Count() || unresolved != 0 || mft.UsedMirror
 			result := listingReport{entries, mft.Count(), scanned, skipped, unresolved, mft.UsedMirror, details}
-			if err := render(cmd.OutOrStdout(), result); err != nil {
+			if err := render(cmd.OutOrStdout(), src, result); err != nil {
 				return err
 			}
 			if partial {

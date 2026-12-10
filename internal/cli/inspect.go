@@ -25,6 +25,12 @@ func newInspect() *cobra.Command {
 }
 
 func newVolumeCommand(name, description string, run func(*cobra.Command, partition.Partition, *storage.View, ntfs.Geometry) error) *cobra.Command {
+	return newSourceVolumeCommand(name, description, func(cmd *cobra.Command, _ storage.Reader, p partition.Partition, view *storage.View, g ntfs.Geometry) error {
+		return run(cmd, p, view, g)
+	})
+}
+
+func newSourceVolumeCommand(name, description string, run func(*cobra.Command, storage.Reader, partition.Partition, *storage.View, ntfs.Geometry) error) *cobra.Command {
 	var path string
 	var disk uint32
 	var sector, offset int64
@@ -103,7 +109,7 @@ func newVolumeCommand(name, description string, run func(*cobra.Command, partiti
 				if g.UsedBackup {
 					diagnostics = errors.Join(diagnostics, errors.New("using the validated NTFS backup boot sector"))
 				}
-				if err := run(cmd, p, view, g); err != nil {
+				if err := run(cmd, src, p, view, g); err != nil {
 					return errors.Join(err, diagnostics)
 				}
 				if diagnostics != nil {
