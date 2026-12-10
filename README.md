@@ -52,6 +52,14 @@ The first command reads a whole-disk image or detects an NTFS volume at its star
 
 MBR numbers preserve primary table slots and start logical partitions at 5. GPT numbers preserve entry slots. Byte offsets are relative to the source. GPT headers and entry arrays are checked independently. One valid copy yields a partition list with exit code 3 and a diagnostic identifying the unavailable copy. A hybrid MBR or two inconsistent valid GPT copies produce an error. NTFS recognition checks the boot signature and volume size. File records and volume contents remain unverified. [UEFI GPT specification](https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html)
 
+## Inspect NTFS boot geometry
+
+```powershell
+.\recovery.exe inspect --image .\fixture.img --partition 1
+```
+
+The command emits JSON with the volume offset, sector and cluster sizes, MFT record size, and starting clusters of the MFT and its mirror. For an embedded standalone NTFS volume, use `--offset` with its byte offset. The command reads the primary NTFS boot sector. MFT record inspection and NTFS boot-sector fallback are still pending. [NTFS boot-sector layout](https://github.com/torvalds/linux/blob/master/fs/ntfs3/ntfs.h)
+
 ## Image a Windows disk
 
 ```powershell

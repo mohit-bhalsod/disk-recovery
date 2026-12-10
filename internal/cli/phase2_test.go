@@ -65,6 +65,29 @@ func TestPhase2UsageErrors(t *testing.T) {
 	}
 }
 
+func TestInspectPartition(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ntfs-disk.img")
+	data := make([]byte, 65*512)
+	data[450], data[454], data[458], data[510], data[511] = 7, 1, 64, 0x55, 0xaa
+	boot := data[512:]
+	copy(boot[3:], "NTFS    ")
+	binary.LittleEndian.PutUint16(boot[11:], 512)
+	boot[13], boot[64] = 8, 246
+	binary.LittleEndian.PutUint64(boot[40:], 64)
+	binary.LittleEndian.PutUint64(boot[48:], 2)
+	binary.LittleEndian.PutUint64(boot[56:], 4)
+	boot[510], boot[511] = 0x55, 0xaa
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"inspect", "--image", path, "--partition", "1"}
+	if code := Run(t.Context(), args, &stdout, &stderr); code != exitSuccess || stderr.Len() != 0 ||
+		!strings.Contains(stdout.String(), `"offset_bytes":512`) || !strings.Contains(stdout.String(), `"mft_record_bytes":1024`) {
+		t.Fatalf("status %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
 type fakePhysical struct {
 	*bytes.Reader
 	unreadable bool
