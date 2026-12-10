@@ -137,3 +137,7 @@ go test ./internal/filesystem/ntfs ./internal/listing '-run=^$' '-bench=Benchmar
 ```
 
 The fragmented-stream benchmark uses a synthetic memory-backed device. It measures parser and stream overhead without measuring disk throughput. The listing benchmark reconstructs paths for 100,000 records.
+
+To compare partition extents with [The Sleuth Kit's `mmls`](https://www.sleuthkit.org/sleuthkit/man/mmls.html), set `RECOVERY_TEST_MMLS` to its absolute executable path and run `go test ./internal/partition -run TestSleuthKitPartitionExtents -v`. This creates disposable MBR/EBR and GPT fixture files. A separate NTFS comparison uses [the public `ntfs-lastaccess.raw` sample](https://github.com/msuhanov/ntfs-samples#ntfs-lastaccessraw), whose NTFS partition starts at sector 128. Compare the listing of `/test/1.txt` with `fls` and the recovered bytes with `icat` using the same image and offset.
+
+When a valid MFT allocation bitmap covers the scan, listings and directory recovery inspect allocated records only. If a present bitmap is invalid or unreadable, the scanner falls back to examining all slots and reports a partial result.

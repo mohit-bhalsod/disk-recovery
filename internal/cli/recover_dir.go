@@ -31,18 +31,19 @@ type recoveryChild struct {
 }
 
 type directoryResult struct {
-	Source    string   `json:"source"`
-	Directory uint64   `json:"directory_record"`
-	Sequence  uint16   `json:"sequence"`
-	Output    string   `json:"output_path"`
-	Status    string   `json:"status"`
-	Scanned   uint64   `json:"scanned_records"`
-	Total     uint64   `json:"total_records"`
-	Skipped   uint64   `json:"skipped_records"`
-	Copied    int      `json:"copied_files"`
-	Failed    int      `json:"failed_entries"`
-	Limited   bool     `json:"traversal_limited"`
-	Details   []string `json:"diagnostics,omitempty"`
+	Source      string   `json:"source"`
+	Directory   uint64   `json:"directory_record"`
+	Sequence    uint16   `json:"sequence"`
+	Output      string   `json:"output_path"`
+	Status      string   `json:"status"`
+	Scanned     uint64   `json:"scanned_records"`
+	Total       uint64   `json:"total_records"`
+	Skipped     uint64   `json:"skipped_records"`
+	Copied      int      `json:"copied_files"`
+	Failed      int      `json:"failed_entries"`
+	Limited     bool     `json:"traversal_limited"`
+	BitmapError bool     `json:"allocation_bitmap_error,omitempty"`
+	Details     []string `json:"diagnostics,omitempty"`
 }
 
 func newRecoverDir() *cobra.Command {
@@ -72,7 +73,7 @@ func newRecoverDir() *cobra.Command {
 			err = imaging.WithRecoveryDirectory(src, output, func(dest imaging.RecoveryDirectory) error {
 				walkErr := reader.walk(cmd.Context(), root, dest, output, make(map[directoryRef]bool))
 				result.Status = "complete"
-				if walkErr != nil || result.Scanned != result.Total || result.Skipped != 0 || result.Failed != 0 || result.Limited || mft.UsedMirror || g.UsedBackup {
+				if walkErr != nil || result.Scanned != result.Total || result.Skipped != 0 || result.Failed != 0 || result.Limited || result.BitmapError || mft.UsedMirror || g.UsedBackup {
 					result.Status = "partial"
 				}
 				return errors.Join(walkErr, dest.WriteSummary(func(w io.Writer) error {
@@ -111,14 +112,20 @@ func newRecoverDir() *cobra.Command {
 func scanRecoveryChildren(ctx context.Context, mft *ntfs.MFT) (map[directoryRef][]recoveryChild, directoryResult, error) {
 	children := make(map[directoryRef][]recoveryChild)
 	result := directoryResult{Total: mft.Count()}
+	limit := min(mft.Count(), uint64(listing.MaxRecords))
+	bitmap, err := mft.AllocationPrefix(limit)
+	if err != nil {
+		result.BitmapError = true
+		result.Details = append(result.Details, fmt.Sprintf("MFT allocation bitmap: %v; scanning all slots", err))
+	}
 	var indexed, bytes int
-	for result.Scanned < min(mft.Count(), uint64(listing.MaxRecords)) && indexed < 250000 && bytes < 32<<20 {
+	for result.Scanned < limit && indexed < 250000 && bytes < 32<<20 {
 		if err := ctx.Err(); err != nil {
 			return nil, result, err
 		}
 		id := result.Scanned
 		result.Scanned++
-		if id < 16 && id != 5 {
+		if !ntfs.RecordAllocated(bitmap, id) || id < 16 && id != 5 {
 			continue
 		}
 		record, err := mft.ReadResolvedRecord(id)

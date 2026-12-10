@@ -49,12 +49,20 @@ func newSourceListingCommand(name, description string, render func(io.Writer, st
 			var scanned, skipped uint64
 			var nameBytes int
 			var details []string
-			for scanned < min(mft.Count(), uint64(listing.MaxRecords)) && nameBytes < 32<<20 {
+			limit := min(mft.Count(), uint64(listing.MaxRecords))
+			bitmap, bitmapErr := mft.AllocationPrefix(limit)
+			if bitmapErr != nil {
+				details = append(details, fmt.Sprintf("MFT allocation bitmap: %v; scanning all slots", bitmapErr))
+			}
+			for scanned < limit && nameBytes < 32<<20 {
 				if err := cmd.Context().Err(); err != nil {
 					return err
 				}
 				id := scanned
 				scanned++
+				if !ntfs.RecordAllocated(bitmap, id) {
+					continue
+				}
 				record, err := mft.ReadResolvedRecord(id)
 				if err == nil && (record.Flags&1 == 0 || record.Base != 0) {
 					continue
@@ -69,6 +77,9 @@ func newSourceListingCommand(name, description string, render func(io.Writer, st
 						details = append(details, fmt.Sprintf("record %d: %v", id, err))
 					}
 					continue
+				}
+				if id >= 12 && id < 16 && len(r.Names) == 0 {
+					continue // Allocated placeholders for reserved MFT records.
 				}
 				for _, name := range r.Names {
 					nameBytes += len(name.Value) + 64
@@ -85,7 +96,7 @@ func newSourceListingCommand(name, description string, render func(io.Writer, st
 					unresolved++
 				}
 			}
-			partial := skipped != 0 || scanned != mft.Count() || unresolved != 0 || mft.UsedMirror
+			partial := skipped != 0 || scanned != mft.Count() || unresolved != 0 || mft.UsedMirror || bitmapErr != nil
 			result := listingReport{entries, mft.Count(), scanned, skipped, unresolved, mft.UsedMirror, details}
 			if err := render(cmd.OutOrStdout(), src, result); err != nil {
 				return err

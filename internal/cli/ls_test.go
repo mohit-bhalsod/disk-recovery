@@ -114,7 +114,9 @@ func TestLSFragmentedMFT(t *testing.T) {
 	le.PutUint64(data[24:], 3)
 	clear(data[64:])
 	copy(data[64:], []byte{0x11, 4, 4, 0})
-	base := record(0, 1, fileName(5, "$MFT"), resident(0x20, bootstrapList), data)
+	bitmap := resident(0xb0, []byte{0x63, 0x0f, 0x07})
+	base := record(0, 1, fileName(5, "$MFT"), resident(0x20, bootstrapList), data, bitmap)
+	clear(image[30*512 : 32*512]) // Unallocated record 2 has unreadable metadata.
 	copy(image[80*512:], base)
 	extendMFT := record(1, 1, continuation)
 	le.PutUint64(extendMFT[32:], recordSequence)
@@ -232,7 +234,7 @@ func TestLSFragmentedMFT(t *testing.T) {
 	}
 	t.Run("unreachable continuation", func(t *testing.T) {
 		le.PutUint64(bootstrapList[48:], recordSequence|2)
-		base := record(0, 1, fileName(5, "$MFT"), resident(0x20, bootstrapList), data)
+		base := record(0, 1, fileName(5, "$MFT"), resident(0x20, bootstrapList), data, bitmap)
 		copy(image[80*512:], base)
 		if err := os.WriteFile(path, image, 0600); err != nil {
 			t.Fatal(err)
