@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -94,6 +95,25 @@ func TestLSFragmentedMFT(t *testing.T) {
 	extension := record(8, 1, resident(0x80, []byte{1, 2, 3}))
 	le.PutUint64(extension[32:], recordSequence|11)
 	record(11, 1, resident(0x20, list), fileName(6, "a.jpg"))
+	bootstrapList := make([]byte, 64)
+	for i := range 2 {
+		entry := bootstrapList[i*32:]
+		le.PutUint32(entry, 0x80)
+		le.PutUint16(entry[4:], 32)
+		le.PutUint64(entry[8:], uint64(i*4))
+		le.PutUint64(entry[16:], recordSequence|uint64(i))
+	}
+	continuation := bytes.Clone(data)
+	clear(continuation[40:])
+	le.PutUint64(continuation[16:], 4)
+	copy(continuation[64:], []byte{0x11, 20, 30, 0})
+	le.PutUint64(data[24:], 3)
+	clear(data[64:])
+	copy(data[64:], []byte{0x11, 4, 4, 0})
+	base := record(0, 1, fileName(5, "$MFT"), resident(0x20, bootstrapList), data)
+	copy(image[80*512:], base)
+	extendMFT := record(1, 1, continuation)
+	le.PutUint64(extendMFT[32:], recordSequence)
 	path := filepath.Join(t.TempDir(), "fragmented.img")
 	for _, scenario := range []struct {
 		name string
@@ -124,6 +144,23 @@ func TestLSFragmentedMFT(t *testing.T) {
 			if got.Skipped != 0 {
 				t.Fatalf("unexpected skipped records: %s", stdout.String())
 			}
+			if scenario.name == "primary" {
+				for _, tc := range []struct {
+					args []string
+					want string
+				}{
+					{[]string{"tree"}, `    "a.jpg"`},
+					{[]string{"search", "--name", "*.jpg"}, `"path":"/Photos/a.jpg"`},
+					{[]string{"export", "--format", "csv"}, "a.jpg,1,/Photos/a.jpg"},
+					{[]string{"export", "--format", "json"}, `"logical_size_bytes":3`},
+				} {
+					var out, diag bytes.Buffer
+					args := append(tc.args, "--image", path)
+					if status := Run(t.Context(), args, &out, &diag); status != 0 || !strings.Contains(out.String(), tc.want) {
+						t.Fatalf("%v: exit %d, stdout %s, stderr %s", args, status, &out, &diag)
+					}
+				}
+			}
 			for _, entry := range got.Entries {
 				if entry.Path == "/Photos/a.jpg" && entry.Size == 3 {
 					return
@@ -132,4 +169,17 @@ func TestLSFragmentedMFT(t *testing.T) {
 			t.Fatalf("missing file listing: %s", stdout.String())
 		})
 	}
+	t.Run("unreachable continuation", func(t *testing.T) {
+		le.PutUint64(bootstrapList[48:], recordSequence|2)
+		base := record(0, 1, fileName(5, "$MFT"), resident(0x20, bootstrapList), data)
+		copy(image[80*512:], base)
+		if err := os.WriteFile(path, image, 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out, diag bytes.Buffer
+		code := Run(t.Context(), []string{"ls", "--image", path}, &out, &diag)
+		if code != exitFailure || out.Len() != 0 || !strings.Contains(diag.String(), "outside the established mapping") {
+			t.Fatalf("exit %d, stdout %s, stderr %s", code, &out, &diag)
+		}
+	})
 }

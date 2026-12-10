@@ -64,7 +64,7 @@ The command emits JSON with the volume offset, sector and cluster sizes, MFT rec
 .\recovery.exe mft --image .\fixture.img --partition 1 --record 5
 ```
 
-`mft` reports a single record's header, names, and attribute metadata as JSON. It reports an unresolved attribute list with exit code 3. The MFT bootstrap currently requires record 0 to contain its complete data run map and rejects attribute lists in record 0.
+`mft` reports a single record's header, names, and attribute metadata as JSON. It reports an unresolved attribute list in this raw record view with exit code 3. The MFT reader can bootstrap from a record 0 attribute list when each extension that supplies another extent is reachable through the mapping established so far. Circular or unreachable layouts are rejected.
 
 ## List active NTFS files
 
@@ -73,6 +73,16 @@ The command emits JSON with the volume offset, sector and cluster sizes, MFT rec
 ```
 
 `ls` emits JSON with active base records, their names and reconstructed paths, and the logical size of each unnamed data stream when available. It reads fragmented MFTs, follows supported attribute-list references, and uses the MFT mirror to bootstrap record 0 if necessary. Names with unverified parents have a diagnostic and omit the path. Unsupported layouts and unreadable records appear in the scan summary, subject to its diagnostic limit. These conditions, unresolved paths, scan limits, and mirror use yield exit code 3. A listing describes metadata and does not establish that file contents are readable.
+
+### Tree, search, and export
+
+```powershell
+.\recovery.exe tree --image .\fixture.img --partition 1
+.\recovery.exe search --image .\fixture.img --partition 1 --name "*.jpg"
+.\recovery.exe export --image .\fixture.img --partition 1 --format csv
+```
+
+`tree` renders paths as indented text. `search` applies a case-sensitive Go glob to the original filename and emits the matching rows with the volume scan summary. `export` supports CSV and JSON on standard output. JSON includes the scan summary. CSV contains one row per name, with apostrophes prefixed to text that a spreadsheet could interpret as a formula. Partial scan diagnostics go to stderr.
 
 ## Image a Windows disk
 

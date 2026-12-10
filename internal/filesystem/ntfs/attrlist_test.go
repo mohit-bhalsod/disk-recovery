@@ -114,7 +114,7 @@ func TestReadNonresidentAttributeList(t *testing.T) {
 	}
 }
 
-func TestOpenMFTRejectsAttributeListDuringBootstrap(t *testing.T) {
+func TestOpenMFTRejectsAttributeListWithoutBaseData(t *testing.T) {
 	raw := residentRecordFixture()
 	binary.LittleEndian.PutUint32(raw[56:60], attributeListType)
 	disk := make([]byte, 32*512)
@@ -125,7 +125,7 @@ func TestOpenMFTRejectsAttributeListDuringBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := Geometry{SectorSize: 512, ClusterSize: 512, TotalSectors: 32, RecordSize: 1024, MFTCluster: 4, MirrorCluster: 16}
-	if _, err := OpenMFT(view, g); err == nil || !strings.Contains(err.Error(), "bootstrapping MFT record 0 with an attribute list is unsupported") {
+	if _, err := OpenMFT(view, g); err == nil || !strings.Contains(err.Error(), "invalid or unsupported MFT data stream") {
 		t.Fatalf("bootstrap error = %v", err)
 	}
 }

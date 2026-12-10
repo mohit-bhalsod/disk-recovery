@@ -1,9 +1,11 @@
 package ntfs
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"disk-recovery/internal/storage"
 )
@@ -54,13 +56,16 @@ func bootstrapMFT(volume *storage.View, g Geometry, location uint64) (*MFT, erro
 	if record.Base != 0 || record.Flags&1 == 0 {
 		return nil, errors.New("invalid MFT base record")
 	}
-	var data *Attribute
+	var data, list *Attribute
 	for i := range record.Attributes {
 		a := &record.Attributes[i]
 		if a.Type == attributeListType {
-			return nil, errors.New("bootstrapping MFT record 0 with an attribute list is unsupported")
+			if list != nil || a.Name != "" || a.Flags != 0 {
+				return nil, errors.New("invalid record 0 attribute list")
+			}
+			list = a
 		}
-		if a.Type == 0x80 && a.Name == "" {
+		if a.Type == 0x80 && a.Name == "" && a.FirstVCN == 0 {
 			if data != nil {
 				return nil, errors.New("multiple unnamed MFT data attributes")
 			}
@@ -82,21 +87,43 @@ func bootstrapMFT(volume *storage.View, g Geometry, location uint64) (*MFT, erro
 		}
 	}
 	cluster := uint64(g.ClusterSize)
-	if len(runs) == 0 || runs[0].LCN != g.MFTCluster ||
-		data.AllocatedSize%cluster != 0 || data.AllocatedSize/cluster != data.LastVCN+1 {
+	if len(runs) == 0 || runs[0].LCN != g.MFTCluster || data.AllocatedSize%cluster != 0 ||
+		data.LastVCN+1 > data.AllocatedSize/cluster {
 		return nil, errors.New("MFT run map disagrees with boot location or allocated size")
 	}
 	if location == g.MFTCluster && runs[0].Length*cluster < uint64(g.RecordSize) {
 		return nil, errors.New("MFT record 0 is split across runs")
 	}
-	stream, err := NewStream(volume, runs, g.ClusterSize, data.DataSize, data.InitializedSize)
+	mft := &MFT{volume: volume, clusterSize: g.ClusterSize, volumeClusters: uint64(g.TotalSectors * g.SectorSize / g.ClusterSize),
+		recordSize: g.RecordSize, sectorSize: g.SectorSize, count: data.InitializedSize / uint64(g.RecordSize)}
+	next := data.LastVCN + 1
+	if list != nil {
+		runs, next, err = mft.extendBootstrap(record, *data, *list, runs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if next != data.AllocatedSize/cluster {
+		return nil, errors.New("MFT run map does not cover its allocated size")
+	}
+	physical := slices.Clone(runs)
+	slices.SortFunc(physical, func(a, b Run) int { return cmp.Compare(a.LCN, b.LCN) })
+	for i := 1; i < len(physical); i++ {
+		if physical[i].LCN-physical[i-1].LCN < physical[i-1].Length {
+			return nil, errors.New("MFT physical runs overlap")
+		}
+	}
+	mft.stream, err = NewStream(volume, runs, g.ClusterSize, data.DataSize, data.InitializedSize)
 	if err != nil {
 		return nil, err
 	}
-	mft := &MFT{stream: stream, volume: volume, clusterSize: g.ClusterSize, volumeClusters: uint64(g.TotalSectors * g.SectorSize / g.ClusterSize),
-		recordSize: g.RecordSize, sectorSize: g.SectorSize, count: data.InitializedSize / uint64(g.RecordSize)}
 	if location != g.MFTCluster {
 		mft.mirrorRecordZero = raw
+	}
+	if list != nil {
+		if _, err := mft.resolveAttributes(0, record, mft.ReadRecord); err != nil {
+			return nil, fmt.Errorf("validate record 0 attribute list: %w", err)
+		}
 	}
 	return mft, nil
 }

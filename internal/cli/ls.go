@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 
 	"disk-recovery/internal/filesystem/ntfs"
 	"disk-recovery/internal/listing"
@@ -14,7 +15,25 @@ import (
 )
 
 func newLS() *cobra.Command {
-	return newVolumeCommand("ls", "List active NTFS names, paths, and logical sizes as JSON",
+	return newListingCommand("ls", "List active NTFS names, paths, and logical sizes as JSON", writeListingJSON)
+}
+
+type listingReport struct {
+	Entries     []listing.Entry `json:"entries"`
+	Total       uint64          `json:"total_records"`
+	Scanned     uint64          `json:"scanned_records"`
+	Skipped     uint64          `json:"skipped_records"`
+	Unresolved  int             `json:"unresolved_entries"`
+	UsedMirror  bool            `json:"used_mft_mirror"`
+	Diagnostics []string        `json:"diagnostics,omitempty"`
+}
+
+func writeListingJSON(out io.Writer, report listingReport) error {
+	return json.NewEncoder(out).Encode(report)
+}
+
+func newListingCommand(name, description string, render func(io.Writer, listingReport) error) *cobra.Command {
+	return newVolumeCommand(name, description,
 		func(cmd *cobra.Command, _ partition.Partition, volume *storage.View, g ntfs.Geometry) error {
 			mft, err := ntfs.OpenMFT(volume, g)
 			if err != nil {
@@ -61,16 +80,8 @@ func newLS() *cobra.Command {
 				}
 			}
 			partial := skipped != 0 || scanned != mft.Count() || unresolved != 0 || mft.UsedMirror
-			result := struct {
-				Entries     []listing.Entry `json:"entries"`
-				Total       uint64          `json:"total_records"`
-				Scanned     uint64          `json:"scanned_records"`
-				Skipped     uint64          `json:"skipped_records"`
-				Unresolved  int             `json:"unresolved_entries"`
-				UsedMirror  bool            `json:"used_mft_mirror"`
-				Diagnostics []string        `json:"diagnostics,omitempty"`
-			}{entries, mft.Count(), scanned, skipped, unresolved, mft.UsedMirror, details}
-			if err := json.NewEncoder(cmd.OutOrStdout()).Encode(result); err != nil {
+			result := listingReport{entries, mft.Count(), scanned, skipped, unresolved, mft.UsedMirror, details}
+			if err := render(cmd.OutOrStdout(), result); err != nil {
 				return err
 			}
 			if partial {
