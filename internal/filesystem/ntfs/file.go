@@ -16,6 +16,31 @@ type FileData struct {
 	Names  []string
 }
 
+func (m *MFT) CheckDirectory(id uint64, sequence uint16) error {
+	record, err := m.ReadResolvedRecord(id)
+	if err != nil {
+		return err
+	}
+	if sequence == 0 || record.Sequence != sequence || record.Flags&3 != 3 || record.Base != 0 {
+		return errors.New("record is stale or is not an active base directory")
+	}
+	for _, a := range record.Attributes {
+		if a.Type == 0xc0 {
+			return errors.New("directory reparse points are unsupported")
+		}
+		if a.Type == 0x10 {
+			info, err := DecodeStandardInformation(a.Value)
+			if err != nil {
+				return err
+			}
+			if info.FileAttributes&0x400 != 0 {
+				return errors.New("directory reparse points are unsupported")
+			}
+		}
+	}
+	return nil
+}
+
 func (m *MFT) OpenFile(id uint64, sequence uint16) (FileData, error) {
 	if id < 16 {
 		return FileData{}, errors.New("recovery of reserved NTFS records is unsupported")

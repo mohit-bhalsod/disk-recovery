@@ -21,6 +21,32 @@ func WriteRecovery(src storage.Reader, path string, copyFile func(io.Writer) err
 	})
 }
 
+type recoveryDirectory windows.Handle
+
+func WithRecoveryDirectory(src storage.Reader, path string, use func(RecoveryDirectory) error) error {
+	return withOutputParent(src, path, func(parent windows.Handle, name string) error {
+		return recoveryDirectory(parent).Child(name, use)
+	})
+}
+
+func (dir recoveryDirectory) Child(name string, use func(RecoveryDirectory) error) error {
+	handle, err := openRelative(windows.Handle(dir), name, directoryAccess, directoryShare, windows.FILE_CREATE, windows.FILE_DIRECTORY_FILE)
+	if err != nil {
+		return fmt.Errorf("create recovery directory %q: %w", name, err)
+	}
+	defer windows.CloseHandle(handle)
+	return use(recoveryDirectory(handle))
+}
+
+func (dir recoveryDirectory) WriteFile(name string, copyFile func(io.Writer) error, journal func(io.Writer, string, error) error) error {
+	return writeRecoveryAt(windows.Handle(dir), name, copyFile, journal)
+}
+
+func (dir recoveryDirectory) WriteSummary(write func(io.Writer) error) error {
+	const name = "directory.recovery.json"
+	return writeReportAt(windows.Handle(dir), name, name, write)
+}
+
 func writeRecoveryAt(parent windows.Handle, name string, copyFile func(io.Writer) error, journal func(io.Writer, string, error) error) (result error) {
 	manifestName := name + ".recovery.jsonl"
 	if !validComponent(manifestName) {

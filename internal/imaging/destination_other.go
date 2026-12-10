@@ -16,6 +16,10 @@ func WriteRecovery(storage.Reader, string, func(io.Writer) error, func(io.Writer
 	return storage.ErrUnsupportedPlatform
 }
 
+func WithRecoveryDirectory(storage.Reader, string, func(RecoveryDirectory) error) error {
+	return storage.ErrUnsupportedPlatform
+}
+
 func OpenDestination(storage.PhysicalReader, uint32, string) (File, File, error) {
 	return nil, nil, storage.ErrUnsupportedPlatform
 }

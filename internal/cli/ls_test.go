@@ -68,14 +68,14 @@ func TestLSFragmentedMFT(t *testing.T) {
 	le.PutUint32(data, 0x80)
 	le.PutUint32(data[4:], uint32(len(data)))
 	data[8] = 1
-	le.PutUint64(data[24:], 33)
+	le.PutUint64(data[24:], 37)
 	le.PutUint16(data[32:], 64)
 	for _, at := range []int{40, 48, 56} {
-		le.PutUint64(data[at:], 17408)
+		le.PutUint64(data[at:], 19456)
 	}
-	copy(data[64:], []byte{0x11, 4, 4, 0x11, 30, 26, 0})
+	copy(data[64:], []byte{0x11, 4, 4, 0x11, 34, 26, 0})
 	copy(image[80*512:], record(0, 1, fileName(5, "$MFT"), data))
-	for id := 1; id < 17; id++ {
+	for id := 1; id < 19; id++ {
 		record(id, 0)
 	}
 	record(5, 3, fileName(5, "."))
@@ -97,6 +97,8 @@ func TestLSFragmentedMFT(t *testing.T) {
 	le.PutUint64(extension[32:], recordSequence|11)
 	record(11, 1, resident(0x20, list), fileName(6, "a.jpg"))
 	record(16, 1, fileName(6, "recover.txt"), resident(0x80, []byte("recovered fixture")))
+	record(17, 3, fileName(6, "Nested"))
+	record(18, 1, fileName(17, "CON"), resident(0x80, []byte("nested")))
 	bootstrapList := make([]byte, 64)
 	for i := range 2 {
 		entry := bootstrapList[i*32:]
@@ -108,7 +110,7 @@ func TestLSFragmentedMFT(t *testing.T) {
 	continuation := bytes.Clone(data)
 	clear(continuation[40:])
 	le.PutUint64(continuation[16:], 4)
-	copy(continuation[64:], []byte{0x11, 30, 30, 0})
+	copy(continuation[64:], []byte{0x11, 34, 30, 0})
 	le.PutUint64(data[24:], 3)
 	clear(data[64:])
 	copy(data[64:], []byte{0x11, 4, 4, 0})
@@ -148,6 +150,27 @@ func TestLSFragmentedMFT(t *testing.T) {
 			}
 			if scenario.name == "primary" {
 				if runtime.GOOS == "windows" {
+					directory := filepath.Join(filepath.Dir(path), "directory-recovery")
+					var dirResult, dirDiag bytes.Buffer
+					dirArgs := []string{"recover-dir", "--image", path, "--record", "6", "--sequence", "1", "--output", directory}
+					if code := Run(t.Context(), dirArgs, &dirResult, &dirDiag); code != exitSuccess ||
+						!strings.Contains(dirResult.String(), `"copied_files":2`) {
+						t.Fatalf("recover-dir: exit %d, stdout %s, stderr %s", code, &dirResult, &dirDiag)
+					}
+					file := filepath.Join(directory, "16-0-recover.txt")
+					if b, err := os.ReadFile(file); err != nil || string(b) != "recovered fixture" {
+						t.Fatalf("directory recovered bytes %q, error %v", b, err)
+					}
+					if _, err := os.Stat(file + ".recovery.jsonl"); err != nil {
+						t.Fatal(err)
+					}
+					if b, err := os.ReadFile(filepath.Join(directory, "17-0-Nested", "18-0-CON")); err != nil || string(b) != "nested" {
+						t.Fatalf("nested recovered bytes %q, error %v", b, err)
+					}
+					if b, err := os.ReadFile(filepath.Join(directory, "directory.recovery.json")); err != nil ||
+						!bytes.Contains(b, []byte(`"status":"complete"`)) {
+						t.Fatalf("directory summary %q, error %v", b, err)
+					}
 					recovered := filepath.Join(filepath.Dir(path), "recovered.txt")
 					var result, diagnostic bytes.Buffer
 					args := []string{"recover", "--image", path, "--record", "16", "--sequence", "1", "--output", recovered}

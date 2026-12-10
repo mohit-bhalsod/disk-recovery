@@ -22,6 +22,13 @@ type File interface {
 	io.Closer
 }
 
+// RecoveryDirectory is a newly created directory held open for the operation.
+type RecoveryDirectory interface {
+	Child(string, func(RecoveryDirectory) error) error
+	WriteFile(string, func(io.Writer) error, func(io.Writer, string, error) error) error
+	WriteSummary(func(io.Writer) error) error
+}
+
 var ErrDestinationPath = errors.New("invalid destination path")
 
 // splitDestination accepts absolute drive-letter paths, with no components

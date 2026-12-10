@@ -93,7 +93,15 @@ The command emits JSON with the volume offset, sector and cluster sizes, MFT rec
 
 Use the record ID and sequence shown by `ls` or `mft`. The Windows command supports resident and ordinary nonresident data, including fragmented and sparse streams. It rejects stale references, reserved records, directories, compressed or encrypted files, reparse points, and alternate data streams.
 
-Recovery writes and syncs a temporary file in the destination directory, then publishes it under the requested name without replacing an existing file. The adjacent `<output>.recovery.jsonl` manifest records the source, original names, expected and copied byte counts, SHA-256 on successful copying, and the outcome. A read error stops recovery, records the unreadable logical range, and triggers cleanup of the temporary file. A crash can leave a `.partial` file or a manifest with only a `started` entry. Directory recovery is still pending. [Windows file rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
+Recovery writes and syncs a temporary file in the destination directory, then publishes it under the requested name without replacing an existing file. The adjacent `<output>.recovery.jsonl` manifest records the source, original names, expected and copied byte counts, SHA-256 on successful copying, and the outcome. A read error stops recovery, records the unreadable logical range, and triggers cleanup of the temporary file. A crash can leave a `.partial` file or a manifest with only a `started` entry. [Windows file rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
+
+### Recover a directory
+
+```powershell
+.\recovery.exe recover-dir --image .\fixture.img --partition 1 --record 42 --sequence 3 --output E:\Recovered
+```
+
+Choose an active directory record and specify a new destination directory. Recovery follows validated parent record references, skips DOS-only aliases and reserved records, and rejects directory reparse points and cycles. Names use a record-number and name-index prefix to avoid collisions and preserve the original file name in the per-file manifest. The destination root contains `directory.recovery.json` with scan counts and a summary. Individual failures produce partial status while other entries can still be recovered.
 
 ## Image a Windows disk
 
