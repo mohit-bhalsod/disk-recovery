@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 
+	"disk-recovery/internal/imaging"
+	"disk-recovery/internal/storage"
+
 	"github.com/spf13/cobra"
 )
 
@@ -79,7 +82,7 @@ func newRoot() *cobra.Command {
 			return target.Help()
 		},
 	})
-	root.AddCommand(newDisks(), newDisk(), newSectors())
+	root.AddCommand(newDisks(), newDisk(), newSectors(), newPartitions(), newImage(storage.OpenDisk, imaging.OpenDestination))
 	return root
 }
 

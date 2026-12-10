@@ -10,3 +10,9 @@ type DiskInfo struct {
 	Model              *string `json:"model"`
 	Serial             *string `json:"serial"`
 }
+
+// PhysicalReader can query identity on the same open handle used for reads.
+type PhysicalReader interface {
+	Reader
+	Identity() (DiskInfo, error)
+}

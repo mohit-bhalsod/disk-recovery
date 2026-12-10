@@ -308,6 +308,21 @@ func OpenDisk(number uint32) (Reader, error) {
 func (d *rawDisk) Size() int64       { return d.size }
 func (d *rawDisk) SectorSize() int64 { return d.sector }
 
+func (d *rawDisk) Identity() (DiskInfo, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.handle == windows.InvalidHandle {
+		return DiskInfo{}, errors.New("raw disk is closed")
+	}
+	number, err := fileDeviceNumber(d.handle)
+	if err != nil {
+		return DiskInfo{}, err
+	}
+	info := DiskInfo{Number: number}
+	deviceProperties(d.handle, &info)
+	return info, nil
+}
+
 func (d *rawDisk) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

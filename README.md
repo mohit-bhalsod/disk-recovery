@@ -1,6 +1,6 @@
 # Disk Recovery CLI
 
-Phase 1 provides read-only sector inspection of disk images and Windows physical disks. Partition parsing, NTFS file listing, imaging, and extraction are later milestones.
+The CLI reads disk images and Windows physical disks. It can dump sectors, list MBR and GPT partitions, identify an NTFS volume image, and copy a Windows disk to a file on separate verified storage. NTFS file listing and extraction are later milestones.
 
 ## Build
 
@@ -40,6 +40,29 @@ try { $fixture.Write($fixtureBytes, 0, $fixtureBytes.Length) } finally { $fixtur
 Replace `N` with the current disk number from `disks`. Enumeration uses the Windows disk device interface class. Without `--json`, `disks` prints the same fields as `disk info`. JSON represents unknown fields with `null`. Text output displays them as `unknown`. The capacity and logical sector size must be available and consistent for a raw read. Windows can require an Administrator terminal for direct disk access.
 
 Use synthetic fixtures and disposable images for testing. Before running against a real device, get explicit approval and verify a backup or image. All source handles are read-only. Prefer an image made with an established recovery tool for failing media. [Microsoft disk enumeration documentation](https://learn.microsoft.com/en-us/windows/win32/fileio/disk-enumeration)
+
+## List partitions
+
+```powershell
+.\recovery.exe partitions --image .\fixture.img --json
+.\recovery.exe partitions --image .\prefixed-volume.img --offset 1048576
+```
+
+The first command reads a whole-disk image or detects an NTFS volume at its start. The second checks for NTFS at an explicit byte offset. The offset must be aligned to the logical sector size. Use `--sector-size 4096` for a whole-disk image with 4 KiB logical sectors. On Windows, `--disk N` can select a physical disk. Inspecting a physical disk can require elevation.
+
+MBR numbers preserve primary table slots and start logical partitions at 5. GPT numbers preserve entry slots. Byte offsets are relative to the source. GPT headers and entry arrays are checked independently. One valid copy yields a partition list with exit code 3 and a diagnostic identifying the unavailable copy. A hybrid MBR or two inconsistent valid GPT copies produce an error. NTFS recognition checks the boot signature and volume size. File records and volume contents remain unverified. [UEFI GPT specification](https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html)
+
+## Image a Windows disk
+
+```powershell
+.\recovery.exe image --disk N --output E:\usb.img
+```
+
+Use the current disk number from `disks` and an absolute drive-letter path in an existing directory on another physical disk. Both `usb.img` and `usb.img.map.jsonl` are created exclusively. The command checks that Windows can resolve the destination volume's disk extents, compares them with the open source disk, and checks available space for the image plus initial map data. Ambiguous disk backing, reparse points, and existing files cause the command to fail. The map can grow as errors accumulate. An out-of-space or write error ends the operation with an incomplete result. [Windows volume disk extents](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddvol/ni-ntddvol-ioctl_volume_get_volume_disk_extents)
+
+Imaging reads sequentially in chunks of up to 1 MiB. On a read error it works through the affected chunk in logical sector units, with up to three attempts per sector after the initial chunk read. The default aborts on the first persistent unreadable range and retains the readable prefix. With `--salvage`, it logs each gap and fills only that range with zeros. A completed salvage with gaps returns 3. Ctrl+C stops between reads and leaves an incomplete image. Use an established recovery imager for failing media.
+
+The sidecar is JSON Lines. Its `header` contains the source disk number, image path, expected byte count, logical sector size, and salvage setting. Each `unreadable` record gives the offset, length, error, and intended action. The final `summary` gives the actual written and zero-filled byte counts and a status of `complete`, `partial`, or `incomplete`. Treat an image as incomplete if the process failed or the sidecar has no final summary. Exit code 0 and a `complete` summary indicate that every source byte was read and the image synced.
 
 ## Exit status
 
