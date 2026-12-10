@@ -26,6 +26,10 @@ func TestCopyNeverFillsUnreadableBytes(t *testing.T) {
 	if !errors.Is(err, io.EOF) || result.Written != 0 || result.SHA256 != "" || dst.Len() != 0 {
 		t.Fatalf("result %+v, %d output bytes, error %v", result, dst.Len(), err)
 	}
+	var gap *ReadFailure
+	if !errors.As(err, &gap) || gap.Offset != 5 || gap.Length != 507 {
+		t.Fatalf("unexpected unreadable range: %+v", gap)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := Copy(ctx, bytes.NewReader(nil), 0, &dst); !errors.Is(err, context.Canceled) {

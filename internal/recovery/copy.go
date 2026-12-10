@@ -14,6 +14,18 @@ type Result struct {
 	SHA256  string `json:"sha256,omitempty"`
 }
 
+type ReadFailure struct {
+	Offset int64 `json:"offset_bytes"`
+	Length int64 `json:"length_bytes"`
+	Cause  error `json:"-"`
+}
+
+func (e *ReadFailure) Error() string {
+	return fmt.Sprintf("read file at logical byte %d for %d bytes: %v", e.Offset, e.Length, e.Cause)
+}
+
+func (e *ReadFailure) Unwrap() error { return e.Cause }
+
 // Copy writes exactly size bytes. A failed read never gets replaced by zeros.
 func Copy(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) (Result, error) {
 	var result Result
@@ -36,7 +48,10 @@ func Copy(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) (Resu
 			if err == nil {
 				err = io.ErrUnexpectedEOF
 			}
-			return result, fmt.Errorf("read file at logical byte %d: %w", start, err)
+			if n < 0 || n >= len(block) {
+				n = 0
+			}
+			return result, &ReadFailure{Offset: start + int64(n), Length: int64(len(block) - n), Cause: err}
 		}
 		n, err = dst.Write(block)
 		if n < 0 || n > len(block) {

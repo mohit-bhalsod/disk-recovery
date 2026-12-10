@@ -29,29 +29,46 @@ func newRecover() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("recover record %d: %w", id, err)
 			}
-			var copied recovery.Result
-			err = imaging.WriteReport(src, output, func(dest io.Writer) error {
+			report := struct {
+				Partition  int                   `json:"partition"`
+				Offset     int64                 `json:"volume_offset_bytes"`
+				Image      string                `json:"source_image,omitempty"`
+				Disk       *uint32               `json:"source_disk,omitempty"`
+				Record     uint64                `json:"record_id"`
+				Sequence   uint16                `json:"sequence"`
+				Names      []string              `json:"original_names"`
+				Output     string                `json:"output_path"`
+				Expected   int64                 `json:"expected_bytes"`
+				Status     string                `json:"status"`
+				MFTMirror  bool                  `json:"used_mft_mirror"`
+				Unreadable *recovery.ReadFailure `json:"unreadable_range,omitempty"`
+				Error      string                `json:"error,omitempty"`
+				recovery.Result
+			}{Partition: p.Number, Offset: p.Offset, Record: id, Sequence: sequence, Names: data.Names,
+				Output: output, Expected: data.Size, MFTMirror: mft.UsedMirror}
+			report.Image, _ = cmd.Flags().GetString("image")
+			if cmd.Flags().Changed("disk") {
+				number, _ := cmd.Flags().GetUint32("disk")
+				report.Disk = &number
+			}
+			err = imaging.WriteRecovery(src, output, func(dest io.Writer) error {
 				var copyErr error
-				copied, copyErr = recovery.Copy(cmd.Context(), data.Reader, data.Size, dest)
+				report.Result, copyErr = recovery.Copy(cmd.Context(), data.Reader, data.Size, dest)
 				return copyErr
+			}, func(manifest io.Writer, status string, failure error) error {
+				report.Status = status
+				if failure != nil {
+					report.Error = failure.Error()
+					errors.As(failure, &report.Unreadable)
+				}
+				return json.NewEncoder(manifest).Encode(report)
 			})
 			if errors.Is(err, imaging.ErrDestinationPath) {
 				return usageError{err}
 			}
 			if err != nil {
-				return fmt.Errorf("recovery failed after writing %d of %d bytes: %w", copied.Written, data.Size, err)
+				return fmt.Errorf("recovery did not complete cleanly after copying %d of %d bytes: %w", report.Written, data.Size, err)
 			}
-			report := struct {
-				Partition int      `json:"partition"`
-				Record    uint64   `json:"record_id"`
-				Sequence  uint16   `json:"sequence"`
-				Names     []string `json:"original_names"`
-				Output    string   `json:"output_path"`
-				Expected  int64    `json:"expected_bytes"`
-				Status    string   `json:"status"`
-				MFTMirror bool     `json:"used_mft_mirror"`
-				recovery.Result
-			}{p.Number, id, sequence, data.Names, output, data.Size, "complete", mft.UsedMirror, copied}
 			if err := json.NewEncoder(cmd.OutOrStdout()).Encode(report); err != nil {
 				return fmt.Errorf("write recovery result for completed file %q: %w", output, err)
 			}

@@ -158,6 +158,10 @@ func TestLSFragmentedMFT(t *testing.T) {
 					if b, err := os.ReadFile(recovered); err != nil || string(b) != "recovered fixture" {
 						t.Fatalf("recovered bytes %q, error %v", b, err)
 					}
+					if b, err := os.ReadFile(recovered + ".recovery.jsonl"); err != nil ||
+						!bytes.Contains(b, []byte(`"status":"started"`)) || !bytes.Contains(b, []byte(`"status":"complete"`)) {
+						t.Fatalf("recovery manifest %q, error %v", b, err)
+					}
 					result.Reset()
 					args[6] = "2"
 					if code := Run(t.Context(), args, &result, &diagnostic); code != exitFailure || result.Len() != 0 ||

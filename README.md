@@ -91,7 +91,9 @@ The command emits JSON with the volume offset, sector and cluster sizes, MFT rec
 .\recovery.exe recover --image .\fixture.img --partition 1 --record 42 --sequence 3 --output E:\recovered-file.bin
 ```
 
-Use the record ID and sequence shown by `ls` or `mft`. The Windows command creates a new file at the exact path supplied. It supports resident and ordinary nonresident data, including fragmented and sparse streams. It rejects stale references, reserved records, directories, compressed or encrypted files, reparse points, and alternate data streams. A read error stops recovery and the tool attempts to remove the incomplete output. Successful recovery emits a JSON result with the original names, byte counts, and SHA-256 of the copied bytes. Temporary-file finalization, a persistent recovery manifest, and directory recovery are still pending.
+Use the record ID and sequence shown by `ls` or `mft`. The Windows command supports resident and ordinary nonresident data, including fragmented and sparse streams. It rejects stale references, reserved records, directories, compressed or encrypted files, reparse points, and alternate data streams.
+
+Recovery writes and syncs a temporary file in the destination directory, then publishes it under the requested name without replacing an existing file. The adjacent `<output>.recovery.jsonl` manifest records the source, original names, expected and copied byte counts, SHA-256 on successful copying, and the outcome. A read error stops recovery, records the unreadable logical range, and triggers cleanup of the temporary file. A crash can leave a `.partial` file or a manifest with only a `started` entry. Directory recovery is still pending. [Windows file rename semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
 
 ## Image a Windows disk
 

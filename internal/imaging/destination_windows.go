@@ -84,6 +84,12 @@ func openOutputParent(root windows.Handle, parts []string) (windows.Handle, func
 // WriteReport creates a new report without following destination reparse points.
 // For a physical source, every destination disk must be verified as separate.
 func WriteReport(source storage.Reader, path string, write func(io.Writer) error) error {
+	return withOutputParent(source, path, func(parent windows.Handle, name string) error {
+		return writeReportAt(parent, name, path, write)
+	})
+}
+
+func withOutputParent(source storage.Reader, path string, use func(windows.Handle, string) error) error {
 	rootPath, parts, err := splitOutputPath(path)
 	if err != nil {
 		return err
@@ -115,7 +121,7 @@ func WriteReport(source storage.Reader, path string, write func(io.Writer) error
 		return err
 	}
 	defer closeParents()
-	return writeReportAt(parent, parts[len(parts)-1], path, write)
+	return use(parent, parts[len(parts)-1])
 }
 
 func writeReportAt(parent windows.Handle, name, path string, write func(io.Writer) error) error {
