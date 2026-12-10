@@ -1,0 +1,135 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLSFragmentedMFT(t *testing.T) {
+	le := binary.LittleEndian
+	image := make([]byte, 128*512)
+	copy(image[3:], "NTFS    ")
+	le.PutUint16(image[11:], 512)
+	image[13], image[64] = 1, 246
+	le.PutUint64(image[40:], 128)
+	le.PutUint64(image[48:], 4)
+	le.PutUint64(image[56:], 80)
+	image[510], image[511] = 0x55, 0xaa
+	record := func(id, flags int, attrs ...[]byte) []byte {
+		lba := 4 + 2*id
+		if id >= 2 {
+			lba = 30 + 2*(id-2)
+		}
+		raw := image[lba*512 : lba*512+1024]
+		copy(raw, "FILE")
+		le.PutUint16(raw[4:], 48)
+		le.PutUint16(raw[6:], 3)
+		le.PutUint16(raw[16:], 1)
+		le.PutUint16(raw[20:], 56)
+		le.PutUint16(raw[22:], uint16(flags))
+		le.PutUint32(raw[28:], 1024)
+		at := 56
+		for _, attr := range attrs {
+			copy(raw[at:], attr)
+			at += len(attr)
+		}
+		le.PutUint32(raw[at:], 0xffffffff)
+		le.PutUint32(raw[24:], uint32(at+4))
+		for _, pos := range []int{48, 510, 1022} {
+			le.PutUint16(raw[pos:], 123)
+		}
+		return raw
+	}
+	resident := func(kind uint32, value []byte) []byte {
+		attr := make([]byte, (24+len(value)+7)&^7)
+		le.PutUint32(attr, kind)
+		le.PutUint32(attr[4:], uint32(len(attr)))
+		le.PutUint32(attr[16:], uint32(len(value)))
+		le.PutUint16(attr[20:], 24)
+		copy(attr[24:], value)
+		return attr
+	}
+	fileName := func(parent uint64, name string) []byte {
+		value := make([]byte, 66+2*len(name))
+		le.PutUint64(value, parent|1<<48)
+		value[64], value[65] = byte(len(name)), 1
+		for i := range len(name) {
+			value[66+2*i] = name[i]
+		}
+		return resident(0x30, value)
+	}
+	data := make([]byte, 72)
+	le.PutUint32(data, 0x80)
+	le.PutUint32(data[4:], uint32(len(data)))
+	data[8] = 1
+	le.PutUint64(data[24:], 23)
+	le.PutUint16(data[32:], 64)
+	for _, at := range []int{40, 48, 56} {
+		le.PutUint64(data[at:], 12288)
+	}
+	copy(data[64:], []byte{0x11, 4, 4, 0x11, 20, 26, 0})
+	copy(image[80*512:], record(0, 1, fileName(5, "$MFT"), data))
+	for id := 1; id < 12; id++ {
+		record(id, 0)
+	}
+	record(5, 3, fileName(5, "."))
+	record(6, 3, fileName(5, "Photos"))
+	record(9, 1, fileName(5, "$Secure"), resident(0x80, []byte("damaged")))
+	record(10, 1, fileName(5, "$UpCase"), resident(0x80, []byte("damaged")))
+	const recordSequence = uint64(1 << 48)
+	list := make([]byte, 64)
+	for i, item := range []struct {
+		kind uint32
+		id   uint64
+	}{{0x30, 11}, {0x80, 8}} {
+		entry := list[i*32:]
+		le.PutUint32(entry, item.kind)
+		le.PutUint16(entry[4:], 32)
+		le.PutUint64(entry[16:], recordSequence|item.id)
+	}
+	extension := record(8, 1, resident(0x80, []byte{1, 2, 3}))
+	le.PutUint64(extension[32:], recordSequence|11)
+	record(11, 1, resident(0x20, list), fileName(6, "a.jpg"))
+	path := filepath.Join(t.TempDir(), "fragmented.img")
+	for _, scenario := range []struct {
+		name string
+		code int
+	}{{"primary", 0}, {"mirror", 3}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			if scenario.name == "mirror" {
+				image[4*512] = 0
+			}
+			if err := os.WriteFile(path, image, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			code := Run(t.Context(), []string{"ls", "--image", path}, &stdout, &stderr)
+			if code != scenario.code {
+				t.Fatalf("exit %d, stderr %q, stdout %q", code, stderr.String(), stdout.String())
+			}
+			var got struct {
+				Skipped uint64 `json:"skipped_records"`
+				Entries []struct {
+					Path string `json:"path"`
+					Size uint64 `json:"logical_size_bytes"`
+				} `json:"entries"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Skipped != 0 {
+				t.Fatalf("unexpected skipped records: %s", stdout.String())
+			}
+			for _, entry := range got.Entries {
+				if entry.Path == "/Photos/a.jpg" && entry.Size == 3 {
+					return
+				}
+			}
+			t.Fatalf("missing file listing: %s", stdout.String())
+		})
+	}
+}

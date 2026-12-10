@@ -16,12 +16,46 @@ type Geometry struct {
 	RecordSize    int64  `json:"mft_record_bytes"`
 	MFTCluster    uint64 `json:"mft_cluster"`
 	MirrorCluster uint64 `json:"mft_mirror_cluster"`
+	UsedBackup    bool   `json:"used_backup_boot,omitempty"`
 }
 
 // ReadBoot validates the primary boot sector relative to a bounded volume.
 func ReadBoot(volume *storage.View) (Geometry, error) {
+	return readBootAt(volume, 0)
+}
+
+// ReadBootWithFallback tries the last logical sector of the bounded volume
+// after a primary failure. expectedSector must come from the source or an
+// explicit image sector size. The damaged boot cannot supply either bound.
+func ReadBootWithFallback(volume *storage.View, expectedSector int64) (Geometry, error) {
+	primary, primaryErr := ReadBoot(volume)
+	if primaryErr == nil {
+		return primary, nil
+	}
+	if volume == nil || !storage.ValidSectorSize(expectedSector) || volume.Size()/expectedSector < 2 ||
+		volume.Size()%expectedSector != 0 {
+		return Geometry{}, fmt.Errorf("primary NTFS boot: %w; cannot locate backup from volume bounds", primaryErr)
+	}
+	offset := volume.Size() - expectedSector
+	backup, err := readBootAt(volume, offset)
+	if err != nil {
+		return Geometry{}, fmt.Errorf("primary NTFS boot: %w; backup at byte %d: %w", primaryErr, offset, err)
+	}
+	// Modern NTFS excludes the backup sector from its recorded sector count.
+	// Require the candidate's geometry to independently place it at this byte.
+	if backup.SectorSize != expectedSector || backup.TotalSectors != offset/expectedSector {
+		return Geometry{}, fmt.Errorf("primary NTFS boot: %w; backup geometry disagrees with volume bounds at byte %d", primaryErr, offset)
+	}
+	backup.UsedBackup = true
+	return backup, nil
+}
+
+func readBootAt(volume *storage.View, offset int64) (Geometry, error) {
+	if volume == nil {
+		return Geometry{}, fmt.Errorf("missing bounded NTFS volume")
+	}
 	var boot [512]byte
-	if n, err := volume.ReadAt(boot[:], 0); n != len(boot) || err != nil {
+	if n, err := volume.ReadAt(boot[:], offset); n != len(boot) || err != nil {
 		if err == nil {
 			err = io.ErrUnexpectedEOF
 		}
@@ -68,5 +102,8 @@ func parseBoot(boot []byte, size int64) (Geometry, error) {
 	if max(a, b)-min(a, b) < record {
 		return Geometry{}, fmt.Errorf("NTFS MFT and mirror records overlap")
 	}
-	return Geometry{sector, cluster, int64(total), record, mft, mirror}, nil
+	return Geometry{
+		SectorSize: sector, ClusterSize: cluster, TotalSectors: int64(total),
+		RecordSize: record, MFTCluster: mft, MirrorCluster: mirror,
+	}, nil
 }

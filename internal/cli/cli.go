@@ -82,7 +82,7 @@ func newRoot() *cobra.Command {
 			return target.Help()
 		},
 	})
-	root.AddCommand(newDisks(), newDisk(), newSectors(), newPartitions(), newInspect(), newImage(storage.OpenDisk, imaging.OpenDestination))
+	root.AddCommand(newDisks(), newDisk(), newSectors(), newPartitions(), newInspect(), newMFT(), newLS(), newImage(storage.OpenDisk, imaging.OpenDestination))
 	return root
 }
 

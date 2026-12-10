@@ -13,12 +13,24 @@ import (
 )
 
 func newInspect() *cobra.Command {
+	return newVolumeCommand("inspect", "Read NTFS boot geometry as JSON",
+		func(cmd *cobra.Command, p partition.Partition, _ *storage.View, g ntfs.Geometry) error {
+			data := struct {
+				Partition int   `json:"partition"`
+				Offset    int64 `json:"offset_bytes"`
+				ntfs.Geometry
+			}{p.Number, p.Offset, g}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(data)
+		})
+}
+
+func newVolumeCommand(name, description string, run func(*cobra.Command, partition.Partition, *storage.View, ntfs.Geometry) error) *cobra.Command {
 	var path string
 	var disk uint32
 	var sector, offset int64
 	var number int
 	cmd := &cobra.Command{
-		Use: "inspect", Short: "Read NTFS boot geometry as JSON", Args: noArgs,
+		Use: name, Short: description, Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (result error) {
 			flags := cmd.Flags()
 			image, explicit := flags.Changed("image"), flags.Changed("offset")
@@ -46,13 +58,18 @@ func newInspect() *cobra.Command {
 				return err
 			}
 			defer func() { result = errors.Join(result, src.Close()) }()
-			var at *int64
+			var table partition.Table
 			if explicit {
-				at = &offset
-			}
-			table, err := partition.Read(cmd.Context(), src, at)
-			if err != nil {
-				return err
+				if offset >= src.Size() {
+					return usageError{errors.New("--offset is outside the image")}
+				}
+				table.Scheme = "ntfs"
+				table.Partitions = []partition.Partition{{Number: 1, Offset: offset, Size: src.Size() - offset, Type: "NTFS"}}
+			} else {
+				table, err = partition.Read(cmd.Context(), src, nil)
+				if err != nil {
+					return err
+				}
 			}
 			if number == 0 {
 				if len(table.Partitions) != 1 {
@@ -64,27 +81,33 @@ func newInspect() *cobra.Command {
 				if p.Number != number {
 					continue
 				}
-				view, err := storage.NewView(src, p.Offset, p.Size)
+				size := p.Size
+				if table.Scheme == "ntfs" {
+					size = src.Size() - p.Offset
+				}
+				view, err := storage.NewView(src, p.Offset, size)
 				if err != nil {
 					return err
 				}
-				g, err := ntfs.ReadBoot(view)
+				g, err := ntfs.ReadBootWithFallback(view, src.SectorSize())
 				if err != nil {
 					return fmt.Errorf("partition %d at byte %d: %w", p.Number, p.Offset, err)
 				}
 				if p.Offset%g.SectorSize != 0 || (table.Scheme != "ntfs" || !image) && src.SectorSize() != g.SectorSize {
 					return errors.New("NTFS sector geometry conflicts with source alignment")
 				}
-				data := struct {
-					Partition int   `json:"partition"`
-					Offset    int64 `json:"offset_bytes"`
-					ntfs.Geometry
-				}{p.Number, p.Offset, g}
-				if err := json.NewEncoder(cmd.OutOrStdout()).Encode(data); err != nil {
-					return err
+				var diagnostics error
+				for _, message := range table.Diagnostics {
+					diagnostics = errors.Join(diagnostics, errors.New(message))
 				}
-				if len(table.Diagnostics) != 0 {
-					return partialError{errors.New(table.Diagnostics[0])}
+				if g.UsedBackup {
+					diagnostics = errors.Join(diagnostics, errors.New("using the validated NTFS backup boot sector"))
+				}
+				if err := run(cmd, p, view, g); err != nil {
+					return errors.Join(err, diagnostics)
+				}
+				if diagnostics != nil {
+					return partialError{diagnostics}
 				}
 				return nil
 			}

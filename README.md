@@ -58,7 +58,21 @@ MBR numbers preserve primary table slots and start logical partitions at 5. GPT 
 .\recovery.exe inspect --image .\fixture.img --partition 1
 ```
 
-The command emits JSON with the volume offset, sector and cluster sizes, MFT record size, and starting clusters of the MFT and its mirror. For an embedded standalone NTFS volume, use `--offset` with its byte offset. The command reads the primary NTFS boot sector. MFT record inspection and NTFS boot-sector fallback are still pending. [NTFS boot-sector layout](https://github.com/torvalds/linux/blob/master/fs/ntfs3/ntfs.h)
+The command emits JSON with the volume offset, sector and cluster sizes, MFT record size, and starting clusters of the MFT and its mirror. For an embedded standalone NTFS volume, use `--offset` with its byte offset. Use `--offset 0` for a standalone image whose primary boot signature is damaged. The backup is accepted only if its geometry confirms its location at the end of the bounded volume. Backup use yields exit code 3. [NTFS boot-sector layout](https://github.com/torvalds/linux/blob/master/fs/ntfs3/ntfs.h)
+
+```powershell
+.\recovery.exe mft --image .\fixture.img --partition 1 --record 5
+```
+
+`mft` reports a single record's header, names, and attribute metadata as JSON. It reports an unresolved attribute list with exit code 3. The MFT bootstrap currently requires record 0 to contain its complete data run map and rejects attribute lists in record 0.
+
+## List active NTFS files
+
+```powershell
+.\recovery.exe ls --image .\fixture.img --partition 1
+```
+
+`ls` emits JSON with active base records, their names and reconstructed paths, and the logical size of each unnamed data stream when available. It reads fragmented MFTs, follows supported attribute-list references, and uses the MFT mirror to bootstrap record 0 if necessary. Names with unverified parents have a diagnostic and omit the path. Unsupported layouts and unreadable records appear in the scan summary, subject to its diagnostic limit. These conditions, unresolved paths, scan limits, and mirror use yield exit code 3. A listing describes metadata and does not establish that file contents are readable.
 
 ## Image a Windows disk
 
