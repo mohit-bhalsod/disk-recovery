@@ -205,15 +205,16 @@ func (t *tree) parent(name Name) (*node, string) {
 }
 
 func (t *tree) join(parent *node, name string) (string, string) {
-	prefix := parent.path
-	if prefix != "/" {
-		prefix += "/"
+	separator := "/"
+	if parent.path == "/" {
+		separator = ""
 	}
-	if parent.depth >= maxDepth || len(name) > maxPathBytes-len(prefix) {
+	prefixLength := len(parent.path) + len(separator)
+	if parent.depth >= maxDepth || len(name) > maxPathBytes-prefixLength {
 		return "", "path exceeds reconstruction limit"
 	}
-	t.bytes += len(prefix) + len(name)
-	return prefix + name, ""
+	t.bytes += prefixLength + len(name)
+	return parent.path + separator + name, ""
 }
 
 func (t *tree) resolve(start *node) string {

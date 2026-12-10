@@ -125,3 +125,15 @@ The sidecar is JSON Lines. Its `header` contains the source disk number, image p
 | 3 | Partial result with diagnostics on stderr |
 
 The source reader API exposes `ReadAt`, `Close`, size, and logical sector size. Bounded views borrow an open source and expose an independent range with its own byte offsets. The caller keeps the source open for the lifetime of its views and closes it afterward. Tests use synthetic images and simulated reads.
+
+## Parser hardening
+
+The test suite replays malformed boot sectors, mapping pairs, FILE records, attribute lists, and partition tables. To mutate the seeds or measure the synthetic read and path-reconstruction workloads, run:
+
+```powershell
+go test ./internal/filesystem/ntfs '-run=^$' '-fuzz=^FuzzMappingPairs$' '-fuzztime=30s'
+go test ./internal/partition '-run=^$' '-fuzz=^FuzzPartitionTable$' '-fuzztime=30s'
+go test ./internal/filesystem/ntfs ./internal/listing '-run=^$' '-bench=Benchmark' -benchmem
+```
+
+The fragmented-stream benchmark uses a synthetic memory-backed device. It measures parser and stream overhead without measuring disk throughput. The listing benchmark reconstructs paths for 100,000 records.
