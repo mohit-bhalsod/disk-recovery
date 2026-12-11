@@ -140,4 +140,14 @@ The fragmented-stream benchmark uses a synthetic memory-backed device. It measur
 
 To compare partition extents with [The Sleuth Kit's `mmls`](https://www.sleuthkit.org/sleuthkit/man/mmls.html), set `RECOVERY_TEST_MMLS` to its absolute executable path and run `go test ./internal/partition -run TestSleuthKitPartitionExtents -v`. This creates disposable MBR/EBR and GPT fixture files. A separate NTFS comparison uses [the public `ntfs-lastaccess.raw` sample](https://github.com/msuhanov/ntfs-samples#ntfs-lastaccessraw), whose NTFS partition starts at sector 128. Compare the listing of `/test/1.txt` with `fls` and the recovered bytes with `icat` using the same image and offset.
 
+On Windows, run the repeatable NTFS comparison with:
+
+```powershell
+$env:RECOVERY_TEST_NTFS_SAMPLE = 'C:\Fixtures\ntfs-lastaccess.raw'
+$env:RECOVERY_TEST_TSK_BIN = 'C:\Tools\sleuthkit\bin'
+go test ./internal/cli -run TestSleuthKitNTFSRecovery -v
+```
+
+The test verifies the 256 MiB sample by SHA-256 and passes only a temporary copy to Sleuth Kit. Additional checks with Sleuth Kit 4.15.0 matched all 1,140 bytes of `/2.txt` in `ntfs-ptrn.raw` and confirmed that recovery rejects the compressed `/1.txt` in `ntfs-ramslack.raw`. The CLI listed `ntfs-2m.raw` with 2 MiB clusters. Sleuth Kit 4.15.0 rejected that sample's cluster-size encoding, so the result has no Sleuth Kit comparison. [Public NTFS test images](https://github.com/msuhanov/ntfs-samples)
+
 When a valid MFT allocation bitmap covers the scan, listings and directory recovery inspect allocated records only. If a present bitmap is invalid or unreadable, the scanner falls back to examining all slots and reports a partial result.
